@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CSE Study Desk</title>
-<meta name="description" content="Self-study roadmaps built from the BUET CSE and Oxford CS degrees, with progress tracking.">
+<meta name="description" content="CSE study desk: the merged BUET and Oxford curriculum, the BUET CSE M.Sc. admission topics and job test preparation, with past questions and progress tracking.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232f6fdf'/%3E%3Cpath d='M9 22l5-6 4 4 5-8' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <script>
   // Apply the saved theme before first paint to avoid a flash.
@@ -23,8 +23,14 @@
       <span class="brand-mark" aria-hidden="true"></span>
       <span class="brand-text" id="brandText">CSE Study Desk</span>
     </a>
+    <a class="icon-btn gear-btn" id="gearBtn" href="#/settings" aria-label="Settings" data-tip="Settings: show or hide tabs, study options, your data"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span class="gear-label">Settings</span></a>
     <button class="icon-btn" id="themeBtn" type="button" aria-label="Switch theme" data-tip="Switch light / dark theme"></button>
   </div>
+  <nav class="sections" id="sections" aria-label="Sections">
+    <a href="#/dashboard" data-section="main" data-tip="BUET CSE and Oxford CS courses, merged into one study plan"><span class="long">BUET-Oxford Curriculum</span><span class="short">Curriculum</span></a>
+    <a href="#/adm/dashboard" data-section="adm" data-tip="Topics and past questions of the BUET CSE M.Sc. admission test"><span class="long">BUET-Admission</span><span class="short">Admission</span></a>
+    <a href="#/job/dashboard" data-section="job" data-tip="Topics and past questions of software engineering job tests and interviews"><span class="long">Job Preparation</span><span class="short">Jobs</span></a>
+  </nav>
   <nav class="nav" id="nav" aria-label="Main">
     <a href="#/dashboard" data-view="dashboard">Dashboard</a>
     <a href="#/desk" data-view="desk">Desk</a>

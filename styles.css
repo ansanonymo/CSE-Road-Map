@@ -108,7 +108,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
   backdrop-filter: blur(8px);
   border-bottom: 1px solid var(--border);
 }
-.topbar-inner, .nav, .main, .footer { max-width: 1080px; margin: 0 auto; padding-left: 16px; padding-right: 16px; }
+.topbar-inner, .sections, .nav, .main, .footer { max-width: 1080px; margin: 0 auto; padding-left: 16px; padding-right: 16px; }
 .topbar-inner { display: flex; align-items: center; gap: 8px; padding-top: 10px; }
 .brand { display: flex; align-items: center; gap: 8px; color: var(--text); font-weight: 650; min-width: 0; flex: 1; }
 .brand:hover { text-decoration: none; }
@@ -516,3 +516,59 @@ details[open] > summary .caret { transform: rotate(90deg); }
   .desk-tasks { padding-left: 4px; }
   .desk-body .meta .bar { width: 56px; }
 }
+
+/* ---------- sections (curriculum / admission) ---------- */
+.sections { display: flex; gap: 4px; padding: 6px 0 0; }
+.sections a { flex: 1 1 0; min-width: 0; text-align: center; padding: 7px 10px; border-radius: 9px; border: 1px solid var(--border);
+  color: var(--muted); font-size: .9rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: var(--surface-2); }
+.sections a:hover { text-decoration: none; color: var(--text); border-color: var(--accent); }
+.sections a.on { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+.sections .short { display: none; }
+@media (max-width: 520px) { .sections .long { display: none; } .sections .short { display: inline; } }
+
+/* ---------- admission: tags on steps, past questions ---------- */
+.chip.hot { border-color: var(--warn); color: var(--warn); }
+.node-chips { margin-top: 4px; gap: 4px; }
+.node-chips .chip { font-size: .72rem; padding: 1px 7px; }
+.pq { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; }
+.pq li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; font-size: .84rem; padding: 5px 8px; border-radius: 8px;
+  background: var(--surface-2); border-left: 3px solid var(--accent); min-width: 0; overflow-wrap: anywhere; }
+.pq-src { font-weight: 600; font-size: .74rem; color: var(--accent); overflow-wrap: anywhere; max-width: 100%; }
+.pq-style { font-size: .72rem; color: var(--muted); margin-left: auto; }
+.exam-card p { margin: 4px 0; }
+.node-hint { font-size: .8rem; color: var(--muted); margin-top: 3px; }
+.pq-head { font-size: .74rem; font-weight: 600; color: var(--muted); margin-top: 8px; text-transform: uppercase; letter-spacing: .03em; }
+/* admission steps: number, priority line, Study / Practise lists */
+.node-num { display: inline-block; min-width: 2.2em; margin-right: 6px; font-variant-numeric: tabular-nums; color: var(--muted); font-weight: 600; font-size: .85em; }
+.node-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin-top: 3px; }
+.node-line .node-hint { margin: 0; }
+.prio { font-size: .72rem; font-weight: 700; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--border); white-space: nowrap; }
+.prio.p1 { color: var(--warn); border-color: var(--warn); }
+.prio.p2 { color: var(--accent); border-color: var(--accent); }
+.prio.p3 { color: var(--muted); }
+.sp { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px 16px; margin-top: 6px; }
+.sp-col ul { margin: 2px 0 0; padding-left: 16px; font-size: .88rem; line-height: 1.45; }
+.sp-col li { margin: 1px 0; overflow-wrap: anywhere; }
+.sp-label { font-size: .72rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
+.sp-col.st .sp-label { color: var(--accent); }
+.sp-col.pr .sp-label { color: var(--done); }
+.node-from { font-size: .76rem; color: var(--muted); margin-top: 6px; overflow-wrap: anywhere; }
+.sp-col { padding: 6px 10px; border-radius: 8px; background: var(--surface-2); border-left: 3px solid var(--accent); }
+.sp-col.pr { border-left-color: var(--done); }
+@media (max-width: 900px) { .sp { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 420px) { .sp-col { padding: 5px 7px; } .sp-col ul { padding-left: 14px; } .node-children { padding-left: 6px; } }
+.pq-ans { color: var(--done); font-size: .8rem; white-space: normal; }
+
+/* Settings button in the top bar */
+.gear-btn { width: auto; padding: 0 10px; gap: 6px; display: inline-flex; align-items: center; color: var(--text); font-size: .9rem; text-decoration: none; }
+.gear-btn:hover { text-decoration: none; }
+.gear-btn.active { box-shadow: inset 0 0 0 1px var(--accent, #2563eb); }
+@media (max-width: 420px) { .gear-btn { padding: 0; width: 34px; justify-content: center; } .gear-label { display: none; } }
+/* LeetCode practice links under a step */
+.lc { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; font-size: .86rem; }
+.lc-label { color: var(--muted); font-weight: 600; }
+.lc a { border: 1px solid var(--border); background: var(--surface); border-radius: 999px; padding: 2px 9px; overflow-wrap: anywhere; }
+.lc a:hover { background: var(--surface-2); text-decoration: none; }
+.pq-opts { list-style: lower-alpha; margin: 4px 0 0; padding-left: 22px; color: var(--muted); font-size: .9em; }
+.pq-opts li { margin: 1px 0; }
+.pq .pq-opts li { display: list-item; border: 0; background: none; padding: 0; border-radius: 0; box-shadow: none; }

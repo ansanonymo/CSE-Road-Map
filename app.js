@@ -4,13 +4,27 @@
 (function () {
   "use strict";
 
+  // Two sections, each with its own data, progress and dashboard (stored under csedesk:v1:<key>).
   var VERSIONS = {
     main: {
-      name: "CSE Study Desk", short: "Desk",
+      name: "BUET-Oxford Curriculum", short: "Curriculum",
       blurb: "BUET CSE and Oxford CS courses merged into one study plan.",
       file: "data/courses.js"
+    },
+    adm: {
+      name: "BUET-Admission", short: "Admission", taskMode: true,
+      blurb: "Topics of the BUET CSE M.Sc. admission test, with the past questions asked on each step.",
+      file: "data/admission.js"
+    },
+    job: {
+      name: "Job Preparation", short: "Jobs", taskMode: true,
+      blurb: "Topics for software engineering job tests and interviews, with the past questions each company asked.",
+      file: "data/job.js"
     }
   };
+  var SECTION_ORDER = ["main", "adm", "job"];
+  function sectionOf(hash) { var m = /^#?\/?(adm|job)(\/|$|\?)/.exec(hash || ""); return m ? m[1] : "main"; }
+  function ADM() { return settings.version !== "main"; } // a topic-based section (admission or jobs)
   var SETTINGS_KEY = "csedesk:settings";
   var STATE_PREFIX = "csedesk:v1:";
 
@@ -33,10 +47,21 @@
 
   var settings = Object.assign({ version: "main", theme: "light", dailyGoal: 10, sound: true }, readJSON(SETTINGS_KEY, {}));
   if (!(settings.dailyGoal > 0)) settings.dailyGoal = 10;
-  settings.version = "main";
+  // Which top tabs are shown (Settings → Tabs). The curriculum is hidden by default.
+  settings.tabs = Object.assign({ main: false, adm: true, job: true }, settings.tabs || {});
+  function visibleSections() { var v = SECTION_ORDER.filter(function (k) { return settings.tabs[k]; }); return v.length ? v : ["adm"]; }
+  (function () { // open a shown tab: the one in the link, else the last one used, else the first shown
+    var want = sectionOf(location.hash), vis = visibleSections(), bare = /^#?\/?$/.test(location.hash);
+    if (bare || vis.indexOf(want) < 0) {
+      var go = vis.indexOf(settings.lastSection) >= 0 ? settings.lastSection : vis[0];
+      if (go !== want || bare) history.replaceState(null, "", go === "main" ? "#/dashboard" : "#/" + go + "/dashboard");
+    }
+  })();
+  settings.version = sectionOf(location.hash);
   function saveSettings() { writeKey(SETTINGS_KEY, JSON.stringify(settings)); }
 
-  function emptyState() { return { removed: [], done: {}, courseNotes: {}, taskNotes: {}, focusDays: {}, focusCourses: {}, focusLog: {}, badges: [], defaults: 3 }; }
+  function emptyState() { return { removed: [], done: {}, courseNotes: {}, taskNotes: {}, focusDays: {}, focusCourses: {}, focusLog: {}, badges: [], defaults: DEFAULTS_VER[settings.version] || 3 }; }
+  var DEFAULTS_VER = { main: 3, adm: 4, job: 2 }; // bump to re-apply a section's default selection (progress is kept)
   function loadState(v) {
     var s = readJSON(STATE_PREFIX + v, null);
     var base = emptyState();
@@ -96,13 +121,20 @@
       bySlug[c._slug] = c;
       if (data.task_based) c.estimated_hours = all.length; // step-based version: every step counts 1
       c._leafHours = all.length ? (c.estimated_hours || 0) / all.length : 0;
+      var tagSet = {}, text = [];
+      c.tags.forEach(function (t) { tagSet[t] = 1; });
+      Object.keys(nodes).forEach(function (id) { if (courseOfNode[id] !== c.code) return; (nodes[id].tags || []).forEach(function (t) { tagSet[t] = 1; }); text.push(nodes[id].title); });
+      c._allTags = Object.keys(tagSet);
+      c._text = data.task_based ? text.join(" ") : "";
     });
+    var nodeTagCount = {};
+    Object.keys(nodes).forEach(function (id) { (nodes[id].tags || []).forEach(function (t) { nodeTagCount[t] = (nodeTagCount[t] || 0) + 1; }); });
     data.courses.forEach(function (c) {
       (c.depends_on || []).forEach(function (d) { (neededBy[d] = neededBy[d] || []).push(c.code); });
     });
     var tagCount = {};
-    data.courses.forEach(function (c) { c.tags.forEach(function (t) { tagCount[t] = (tagCount[t] || 0) + 1; }); });
-    return { parentOf: parentOf, byCode: byCode, bySlug: bySlug, nodes: nodes, leavesOf: leavesOf, courseOfNode: courseOfNode, neededBy: neededBy, tagCount: tagCount };
+    data.courses.forEach(function (c) { c._allTags.forEach(function (t) { tagCount[t] = (tagCount[t] || 0) + 1; }); });
+    return { parentOf: parentOf, byCode: byCode, bySlug: bySlug, nodes: nodes, leavesOf: leavesOf, courseOfNode: courseOfNode, neededBy: neededBy, tagCount: tagCount, nodeTagCount: nodeTagCount };
   }
   function X() { return IDX[settings.version]; }
 
@@ -133,9 +165,21 @@
   }
   function slugify(t) { return String(t).toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""); }
   function findCourse(key) { return X().bySlug[key] || X().byCode[key] || null; }
-  function courseHref(code) { var c = X().byCode[code]; return "#/course/" + (c ? c._slug : encodeURIComponent(code)); }
+  function P(path) { // a link inside the current section
+    if (!ADM()) return "#/" + path;
+    return "#/" + settings.version + "/" + path.replace(/^courses/, "topics").replace(/^course\//, "topic/");
+  }
+  function courseHref(code) { var c = X().byCode[code]; return P("course/" + (c ? c._slug : encodeURIComponent(code))); }
   function nameOf(code) { var c = X().byCode[code]; return c ? c.title : code; }
-  function tagHref(tag) { return "#/courses?list=all&tag=" + encodeURIComponent(tag); }
+  function escKeep(s) { return esc(s).replace(/([Cc])ourse/g, "$1&#111;urse"); } // user text: never reworded by wordify()
+  function tagHref(tag) { return ADM() ? P("desk?tag=" + encodeURIComponent(tag)) : P("courses?list=all&tag=" + encodeURIComponent(tag)); }
+  // The admission section calls its courses "topics": reword visible text (not attributes the code uses).
+  function wordify(html) {
+    if (!ADM()) return html;
+    return String(html).replace(/(>[^<]*<|^[^<]*<|>[^<]*$|^[^<>]*$|(?:data-tip|aria-label|placeholder)="[^"]*")/g, function (seg) {
+      return seg.replace(/(BUET (?:CSE )?(?:undergraduate )?)?\b([Cc])ourse(s?)\b/g, function (m, pre, c, pl) { return pre ? m : (c === "C" ? "Topic" : "topic") + pl; });
+    });
+  }
   function plural(n, w, p) { return n + " " + (n === 1 ? w : (p || w + "s")); }
   function truncate(s, n) { s = String(s || ""); return s.length > n ? s.slice(0, n - 1) + "…" : s; }
 
@@ -172,6 +216,14 @@
       var bucket = c.optional ? s.opt : s.core; bucket.h += p.hours; bucket.d += p.hoursDone;
     });
     return s;
+  }
+  function questionsCovered() { // past questions on tasks that are finished (selected topics only)
+    var done = 0, total = 0, nodes = X().nodes;
+    Object.keys(nodes).forEach(function (id) {
+      var q = (nodes[id].past || []).length; if (!q || !isSelected(X().courseOfNode[id])) return;
+      total += q; var lv = X().leavesOf[id]; if (doneCount(lv) === lv.length) done += q;
+    });
+    return { done: done, total: total };
   }
   function selFocusDays() { // focus minutes per day, selected courses only
     var out = {};
@@ -248,8 +300,36 @@
     professional: "Professional skills such as technical writing.",
     project: "Project and thesis work."
   };
+  var ADM_GROUP = { "in-syllabus": "Syllabus", "old-syllabus": "Syllabus",
+    "must-study": "Priority", "should-study": "Priority", "if-time-allows": "Priority",
+    repeated: "Past exams", "asked-once": "Past exams", "not-asked-yet": "Past exams",
+    calculation: "Question type", "code-output": "Question type", "write-code": "Question type", "draw-diagram": "Question type", theory: "Question type", "logic-proof": "Question type" };
+  var ADM_WHY = { Topic: "Every task and step carries the tag of its topic, so you can find a topic's steps anywhere.",
+    Syllabus: "Shows whether the subject is in the current BUET admission syllabus or was removed from it.",
+    Priority: "Set from how often a step was asked in past exams, so you can study the most useful parts first.",
+    "Past exams": "Counts the past exams that asked it: the October 2017, May 2019 and April 2021 exams, and questions shared in the BUET M.Sc. Facebook group.",
+    "Question type": "Tells you how it was asked, so you can practise the right way: calculating, reading code, writing code, drawing or explaining." };
+  var JOB_WHY = { Priority: "Set from how often companies asked it, so you can learn the most useful parts first.",
+    "How often asked": "Counts the past questions and companies that asked it.",
+    Company: "Shows which company asked it, so you can focus on the company you are applying to.",
+    "Question style": "Tells you how it was asked: multiple choice, writing a program, a written answer, face to face, or a task.",
+    Role: "Marks what matters mostly for one kind of job." };
+  function admTagInfo(tag) {
+    var key = tag.slice(4), m = /^topic-(\d+)$/.exec(key), help = (D && D.tag_help) || {};
+    if (m) {
+      var top = D && X() && X().byCode["T" + m[1]];
+      return { group: "Topic", text: "Part of the topic " + (top ? top.title : m[1]) + ".", why: ADM_WHY.Topic };
+    }
+    var g = ADM_GROUP[key] || "Other";
+    return { group: g, text: (help[tag] || "Admission tag") + ".", why: ADM_WHY[g] || "" };
+  }
   function tagInfo(tag) {
     var m;
+    if (/^job-/.test(tag)) {
+      var tg = (D && D.tag_groups) || {}, th = (D && D.tag_help) || {};
+      return { group: tg[tag] || "Other", text: (th[tag] || "Job preparation tag") + ".", why: JOB_WHY[tg[tag]] || "" };
+    }
+    if (/^adm-/.test(tag)) return admTagInfo(tag);
     var LEVEL_WHY = "Every course gets exactly one level tag, so you can see how deep a course goes and plan basics first.";
     switch (tag) {
       case "CSE-BASIC": return { group: "Level", text: "Foundation every CS degree needs: intro programming, discrete maths, linear algebra, calculus, probability, data structures and algorithms, digital logic, architecture, operating systems, networks, databases, theory of computation, software engineering.", why: LEVEL_WHY };
@@ -273,11 +353,13 @@
     }
     return { group: "Other", text: "Tag from the source data.", why: "" };
   }
-  var TAG_GROUPS = ["Level", "Track", "Kind", "Status", "Subject", "Area", "Other"];
+  var TAG_GROUPS = ["Level", "Priority", "Past exams", "How often asked", "Company", "Question type", "Question style", "Role", "Syllabus", "Topic", "Track", "Kind", "Status", "Subject", "Area", "Other"];
   var LEVEL_ORDER = ["CSE-BASIC", "CSE-INTERMEDIATE", "CSE-ADVANCE"];
+  var ADM_LEVELS = ["adm-must-study", "adm-should-study", "adm-if-time-allows"];
+  function levelOrder() { return ADM() ? (D && D.levels) || ADM_LEVELS : LEVEL_ORDER; }
   function tagChip(tag, extraClass) {
     var info = tagInfo(tag);
-    return '<a class="chip' + (info.group === "Level" ? " level" : "") + (extraClass ? " " + extraClass : "") + '" href="' + tagHref(tag) +
+    return '<a class="chip' + (info.group === "Level" || info.group === "Priority" ? " level" : "") + (tag === "adm-repeated" ? " hot" : "") + (extraClass ? " " + extraClass : "") + '" href="' + tagHref(tag) +
       '" data-tip="' + esc(tag + ": " + info.text) + '">' + esc(tag) + "</a>";
   }
   function sortTags(tags) {
@@ -291,35 +373,54 @@
   /* ------------------------------------------------------------------ */
   /* UI state (not persisted except where noted)                         */
   /* ------------------------------------------------------------------ */
-  var ui = {
-    open: {},        // details open state, by node id
-    noteOpen: {},    // task note editors open, by node id
-    courses: { list: "selected", q: "", tags: [] },
-    roadmap: { q: "", hideDone: false, track: "" }
-  };
+  function freshUi() {
+    return {
+      open: {},        // details open state, by node id
+      noteOpen: {},    // task note editors open, by node id
+      courses: { list: "selected", q: "", tags: [] },
+      roadmap: { q: "", hideDone: false, track: "", tag: "" }
+    };
+  }
+  var ui = freshUi();
+  function applyRouteQuery() {
+    if (route.view === "courses") {
+      if (route.query.list) ui.courses.list = route.query.list;
+      if (route.query.tag) { ui.courses.tags = [route.query.tag]; ui.courses.q = ""; }
+    }
+    if (route.view === "desk" && route.query.tag) { ui.roadmap.tag = route.query.tag; ui.roadmap.q = ""; }
+  }
 
   /* ------------------------------------------------------------------ */
   /* Routing                                                             */
   /* ------------------------------------------------------------------ */
   function parseHash() {
-    var h = location.hash.replace(/^#\/?/, "");
+    var h = location.hash.replace(/^#\/?/, ""), section = "main";
+    var sm = /^(adm|job)(\/|$|\?)/.exec(h);
+    if (sm) { section = sm[1]; h = h.replace(/^(adm|job)\/?/, ""); }
     var qi = h.indexOf("?"), path = qi >= 0 ? h.slice(0, qi) : h, query = {};
     if (qi >= 0) h.slice(qi + 1).split("&").forEach(function (p) {
       var kv = p.split("="); if (kv[0]) query[decodeURIComponent(kv[0])] = decodeURIComponent((kv[1] || "").replace(/\+/g, " "));
     });
-    if (path.indexOf("course/") === 0) return { view: "course", code: decodeURIComponent(path.slice(7)), query: query };
+    if (path.indexOf("topic/") === 0) path = "course/" + path.slice(6);
+    if (path.indexOf("course/") === 0) return { view: "course", code: decodeURIComponent(path.slice(7)), query: query, section: section };
     if (path === "roadmap") path = "desk";
+    if (path === "topics") path = "courses";
     var view = ["dashboard", "desk", "courses", "tags", "settings"].indexOf(path) >= 0 ? path : "dashboard";
-    return { view: view, query: query };
+    return { view: view, query: query, section: section };
   }
   var route = parseHash();
   function onRoute() {
     var prev = route;
     route = parseHash();
-    if (route.view === "courses") {
-      if (route.query.list) ui.courses.list = route.query.list;
-      if (route.query.tag) { ui.courses.tags = [route.query.tag]; ui.courses.q = ""; }
+    if (visibleSections().indexOf(route.section) < 0) { // a link to a hidden tab: stay on a shown one
+      var go = visibleSections().indexOf(settings.version) >= 0 ? settings.version : visibleSections()[0];
+      location.replace(go === "main" ? "#/dashboard" : "#/" + go + "/dashboard"); return;
     }
+    if (route.section !== settings.version) { // switching between the curriculum and the admission section
+      settings.version = route.section; settings.lastSection = route.section; saveSettings();
+      ui = freshUi(); applyRouteQuery(); activate(); window.scrollTo(0, 0); return;
+    }
+    applyRouteQuery();
     render();
     if (prev.view !== route.view || prev.code !== route.code) window.scrollTo(0, 0);
   }
@@ -338,7 +439,20 @@
     hideTip();
     document.querySelectorAll("#nav a").forEach(function (a) {
       var v = a.getAttribute("data-view");
+      a.setAttribute("href", P(v));
+      if (v === "courses") a.textContent = ADM() ? "Topics" : "Courses";
       a.classList.toggle("active", v === route.view || (route.view === "course" && v === "desk"));
+    });
+    var gear = document.getElementById("gearBtn");
+    gear.setAttribute("href", P("settings"));
+    gear.classList.toggle("active", route.view === "settings");
+    var shown = visibleSections();
+    document.getElementById("sections").hidden = shown.length < 2 && shown[0] === settings.version;
+    document.querySelectorAll("#sections a").forEach(function (a) {
+      var sec = a.getAttribute("data-section"), on = sec === settings.version;
+      a.hidden = !settings.tabs[sec] && !on;
+      a.classList.toggle("on", on);
+      if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
     });
     if (!D) { main.innerHTML = '<p class="loading">Loading courses…</p>'; return; }
     var html;
@@ -350,7 +464,7 @@
       case "course": html = viewCourse(route.code); break;
       default: html = viewDashboard();
     }
-    main.innerHTML = html;
+    main.innerHTML = wordify(html);
     if (route.view === "dashboard") {
       var hw = main.querySelector(".heat-wrap"); if (hw) hw.scrollLeft = hw.scrollWidth;
     }
@@ -380,6 +494,7 @@
       esc(VERSIONS[settings.version].blurb) + " Stats count only the " + plural(s.courses, "course") + " you have selected.</p></div>";
 
     h += '<div class="hero">' + treeCard(s) + todayCard(st) + "</div>";
+    if (settings.version === "adm" && D.exam_format) h += '<div class="card section exam-card"><h2>The exam</h2><p>' + esc(D.exam_format) + '</p><p class="muted small">Watch the BUET CSE department news page for the next admission notice.</p></div>';
     h += '<div class="card overall section" data-tip="' + (TM() ? "Share of steps done" : "Share of estimated study hours done") + ', across selected courses."><div class="bar"><span style="width:' +
       overall.toFixed(1) + '%"></span></div><span class="pct">' + (overall < 1 && overall > 0 ? "<1" : Math.round(overall)) + "%</span></div>";
 
@@ -397,8 +512,9 @@
           stat("Hours left", fmtHours(hoursLeft), "of " + fmtHours(s.hours) + " total", "Rough estimate of study time still needed for the selected courses.")) +
       stat("Steps done", fmtInt(s.stepsDone) + '<span class="muted small"> / ' + fmtInt(s.steps) + "</span>", pct(s.stepsDone, s.steps) + "%", "Every tickable step (study, practice, check, project) in the selected courses.") +
       stat("Focus time", fmtMin(sumObj(selFocusDays())), "logged with the timer", "Real study time you logged with the focus timer (the clock button).") +
+      (ADM() ? (function () { var q = questionsCovered(); return stat("Past questions", q.done + '<span class="muted small"> / ' + q.total + "</span>", "covered by done tasks", "Past questions linked to a task you have finished, in the selected topics."); })() : "") +
       stat("Active days", st.days, st.first ? "since " + fmtDate(new Date(st.first + "T12:00:00")).slice(5) : "no activity yet", "Days on which you ticked at least one step.") +
-      stat("Not selected", removed, removed ? "view and add" : "all selected", "Courses that are not selected. Their progress is kept.", "#/courses?list=unselected") +
+      stat("Not selected", removed, removed ? "view and add" : "all selected", "Courses that are not selected. Their progress is kept.", P("courses?list=unselected")) +
       "</div>";
 
     /* heatmap */
@@ -406,15 +522,16 @@
       plural(st.current, "day") + " · longest " + plural(st.longest, "day") + "</span></div>" + heatmap(byDay) + "</div>";
 
     /* level + next up */
-    var lv = '<div class="card"><h2>By level</h2>';
-    LEVEL_ORDER.concat(Object.keys(s.levels).filter(function (k) { return LEVEL_ORDER.indexOf(k) < 0; })).forEach(function (k) {
+    var lv = '<div class="card"><h2>' + (ADM() ? "By priority" : "By level") + "</h2>";
+    levelOrder().concat(Object.keys(s.levels).filter(function (k) { return levelOrder().indexOf(k) < 0; })).forEach(function (k) {
       var L = s.levels[k]; if (!L) return;
       var p = L.h ? (L.d / L.h) * 100 : 0;
       lv += '<div class="level-row" data-tip="' + esc(k + ": " + L.c + " of " + L.n + " courses done, " + fmtHours(L.d) + " of " + fmtHours(L.h) + (TM() ? "" : " estimated")) + '">' +
-        '<a href="' + tagHref(k) + '" class="small">' + esc(k.replace("CSE-", "")) + '</a><div class="bar' + (p >= 100 ? " done" : "") + '"><span style="width:' + p.toFixed(1) + '%"></span></div>' +
+        '<a href="' + tagHref(k) + '" class="small">' + esc(ADM() ? ((D.level_labels || D.tag_help || {})[k] || k) : k.replace(/^CSE-/, "")) + '</a><div class="bar' + (p >= 100 ? " done" : "") + '"><span style="width:' + p.toFixed(1) + '%"></span></div>' +
         '<span class="num">' + L.c + "/" + L.n + "</span></div>";
     });
-    [["Core", s.core, "Courses not tagged optional."], ["Optional", s.opt, "Electives (tagged optional)."]].forEach(function (r) {
+    (ADM() ? (D.core_rows || []).map(function (r, i) { return [r[0], i ? s.opt : s.core, r[1]]; })
+      : [["Core", s.core, "Courses not tagged optional."], ["Optional", s.opt, "Electives (tagged optional)."]]).forEach(function (r) {
       if (!r[1].h) return;
       var p = (r[1].d / r[1].h) * 100;
       lv += '<div class="level-row" data-tip="' + esc(r[2] + " " + fmtHours(r[1].d) + " of " + fmtHours(r[1].h) + (TM() ? "" : " estimated")) + '"><span class="small">' + r[0] +
@@ -423,7 +540,7 @@
     lv += "</div>";
 
     var nu = nextUp(5);
-    var nx = '<div class="card"><div class="section-head"><h2>Next up</h2><a class="small" href="#/desk">Open desk</a></div>';
+    var nx = '<div class="card"><div class="section-head"><h2>Next up</h2><a class="small" href="' + P("desk") + '">Open desk</a></div>';
     if (!nu.length) nx += '<p class="empty">' + (s.courses ? "Everything selected is done. Nice work." : "No courses selected.") + "</p>";
     else nx += '<div class="list">' + nu.map(courseRow).join("") + "</div>";
     nx += '<p class="muted small" style="margin:8px 0 0">First courses in order whose selected prerequisites are done.</p></div>';
@@ -441,7 +558,7 @@
     else h += '<ul class="log">' + recent.slice(0, 8).map(function (r) {
       var n = X().nodes[r[1]];
       return '<li><a href="' + courseHref(r[2].code) + '">' + esc(r[2].title) + "</a> · " + esc(pathTitle(r[1])) +
-        ' <span class="muted small nowrap">' + esc(fmtWhen(r[0])) + "</span>" + (n.kind ? ' <span class="badge">' + esc(n.kind) + "</span>" : "") + "</li>";
+        ' <span class="muted small nowrap">' + esc(fmtWhen(r[0])) + "</span>" + (n.kind && n.kind !== "step" ? ' <span class="badge">' + esc(n.kind) + "</span>" : "") + "</li>";
     }).join("") + "</ul>";
     h += "</div>";
     return h;
@@ -514,11 +631,11 @@
         ? '<button class="btn btn-small" type="button" data-action="remove-course" data-code="' + esc(c.code) + '" data-tip="Unselect this course. Progress is kept.">Remove</button>'
         : '<button class="btn btn-small btn-primary" type="button" data-action="add-course" data-code="' + esc(c.code) + '" data-tip="Select this course. Any old progress comes back with it.">Add</button>';
     }
-    var meta = '<span class="nowrap">' + esc(c.period_label || "") + "</span>" +
+    var meta = '<span class="nowrap">' + esc(ADM() ? "Topic " + c.number + " · " + c.priority_label : c.period_label || "") + "</span>" +
       (TM() ? '<span class="nowrap">' + plural(p.total, "step") + "</span>" : '<span class="nowrap" data-tip="Estimated study time (rough guess)">~' + fmtHours(p.hours) + "</span>") +
       (c.track ? '<span class="nowrap">' + esc(c.track) + "</span>" : "") +
       (sel ? "" : '<span class="badge">not selected</span>') +
-      (c.optional ? '<span class="badge">optional</span>' : "") +
+      (c.optional ? '<span class="badge">' + (ADM() ? "extra" : "optional") + "</span>" : "") +
       (c.is_practical ? '<span class="badge">practical</span>' : "") +
       (p.started ? '<span class="bar' + (p.complete ? " done" : "") + '"><span style="width:' + ringP + '%"></span></span><span class="nowrap">' + ringP + "%</span>" : "");
     return '<div class="row' + (sel ? "" : " unselected") + '">' +
@@ -539,23 +656,28 @@
   }
   var TRACKS = ["Core CSE", "AI and ML", "Data science", "Cyber security"];
   function viewDesk() {
-    var h = '<div class="page-head"><h1>Desk</h1><p>Your selected courses in study order, each followed by its tasks. A course never comes before one it depends on.</p></div>';
+    var h = '<div class="page-head"><h1>Desk</h1><p>' + (ADM() ? "Your selected topics in learning order. Open a topic and work through its numbered tasks and steps from top to bottom; each step says what to study and practise, and shows the past questions asked on it."
+      : "Your selected courses in study order, each followed by its tasks. A course never comes before one it depends on.") + "</p></div>";
     var anyOpen = selectedCourses().some(function (c) { return ui.open["c:" + c.code]; });
     h += '<div class="toolbar"><input class="input" type="search" id="roadmapSearch" placeholder="Search by name or tag" value="' + esc(ui.roadmap.q) + '" aria-label="Search the desk">' +
-      '<select class="select" id="trackSelect" aria-label="Track"><option value="">All tracks</option>' +
-      TRACKS.concat(["Other"]).map(function (t) { return '<option value="' + esc(t) + '"' + (ui.roadmap.track === t ? " selected" : "") + ">" + esc(t) + "</option>"; }).join("") + "</select></div>" +
+      (ADM() ? '<select class="select" id="deskTag" aria-label="Show only steps with this tag"><option value="">All tags</option>' +
+        sortTags(Object.keys(X().tagCount)).map(function (t) { return '<option value="' + esc(t) + '"' + (ui.roadmap.tag === t ? " selected" : "") + ">" + esc(t) + "</option>"; }).join("") + "</select></div>"
+      : '<select class="select" id="trackSelect" aria-label="Track"><option value="">All tracks</option>' +
+      TRACKS.concat(["Other"]).map(function (t) { return '<option value="' + esc(t) + '"' + (ui.roadmap.track === t ? " selected" : "") + ">" + esc(t) + "</option>"; }).join("") + "</select></div>") +
       '<div class="toolbar"><div class="seg" role="group" aria-label="Show"><button type="button" data-action="rm-hide" data-val="0" class="' + (ui.roadmap.hideDone ? "" : "on") + '">All</button>' +
       '<button type="button" data-action="rm-hide" data-val="1" class="' + (ui.roadmap.hideDone ? "on" : "") + '">Hide done</button></div>' +
       '<button type="button" class="btn btn-small" data-action="desk-expand" data-val="' + (anyOpen ? "0" : "1") + '">' + (anyOpen ? "Collapse all" : "Expand all") + "</button></div>";
+    if (ADM() && ui.roadmap.tag) h += '<div class="filter-line"><span>Showing steps tagged</span><button type="button" class="chip on" data-action="desk-untag" data-tip="Show everything again">' + esc(ui.roadmap.tag) + ' <span class="x">×</span></button><span class="muted">' + esc(tagInfo(ui.roadmap.tag).text) + "</span></div>";
     h += '<div id="roadmapList">' + deskList() + "</div>";
     return h;
   }
   function deskList() {
     var list = selectedCourses().filter(function (c) {
-      if (ui.roadmap.track && (c.track || "Other") !== ui.roadmap.track) return false;
+      if (!ADM() && ui.roadmap.track && (c.track || "Other") !== ui.roadmap.track) return false;
+      if (ADM() && ui.roadmap.tag && c._allTags.indexOf(ui.roadmap.tag) < 0) return false;
       return matchesQuery(c, ui.roadmap.q) && !(ui.roadmap.hideDone && courseProgress(c).complete);
     });
-    if (!list.length) return '<p class="empty">' + (selectedCourses().length ? "No courses match." : 'Your desk is empty. <a href="#/courses?list=unselected">Select courses</a>.') + "</p>";
+    if (!list.length) return '<p class="empty">' + (selectedCourses().length ? "No courses match." : 'Your desk is empty. <a href="' + P("courses?list=unselected") + '">Select courses</a>.') + "</p>";
     var groups = [];
     list.forEach(function (c) {
       var g = groups[groups.length - 1];
@@ -570,28 +692,33 @@
     }).join("");
   }
   function deskCourse(c) {
-    var p = courseProgress(c), open = !!ui.open["c:" + c.code], pc = pct(p.done, p.total);
+    var p = courseProgress(c), open = !!ui.open["c:" + c.code] || !!(ADM() && ui.roadmap.tag), pc = pct(p.done, p.total);
     var state = p.complete ? "on" : p.done ? "part" : "";
     var tip = p.complete ? "Course done. Click to mark it not done" : "Mark the whole course done (" + plural(p.total - p.done, "step") + " left)";
     var missing = unselectedDeps(c);
     return '<details class="desk-course" data-cblock="' + esc(c.code) + '"' + (open ? " open" : "") + ">" +
       '<summary class="desk-head"><span class="caret" aria-hidden="true"></span>' +
       '<button type="button" class="check ' + state + '" data-action="toggle-course" data-code="' + esc(c.code) + '" aria-label="' + esc(tip + ": " + c.title) + '" data-tip="' + esc(tip) + '"></button>' +
-      '<div class="desk-body"><div class="desk-title"><a href="' + courseHref(c.code) + '" data-tip="' + esc(courseTip(c, p)) + '">' + esc(c.title) + "</a></div>" +
-      '<div class="meta"><span class="nowrap" data-tip="Estimated study time (rough guess)">~' + fmtHours(p.hours) + "</span>" +
+      '<div class="desk-body"><div class="desk-title"><a href="' + courseHref(c.code) + '" data-tip="' + esc(courseTip(c, p)) + '">' + (ADM() ? '<span class="node-num">' + c.number + "</span>" : "") + esc(c.title) + "</a></div>" +
+      '<div class="meta">' + (ADM() ? '<span class="prio ' + (PRIO_CLASS[c.priority_label] || "") + '">' + esc(c.priority_label) + "</span>" : "") + (TM() ? "" : '<span class="nowrap" data-tip="Estimated study time (rough guess)">~' + fmtHours(p.hours) + "</span>") +
       '<span class="nowrap">' + p.done + "/" + p.total + " steps</span>" +
+      (c.question_count ? '<span class="nowrap" data-tip="Past questions asked on this topic">' + plural(c.question_count, "past question") + "</span>" : "") +
       '<span class="bar' + (p.complete ? " done" : "") + '"><span style="width:' + pc + '%"></span></span>' +
       (missing.length ? '<span class="badge warn" data-tip="' + esc("Builds on " + missing.map(nameOf).join(", ") + ", not selected. Fine if you already know it; otherwise select it on the Courses page.") + '">needs unselected course</span>' : "") +
       '</div><div class="chips desk-chips">' + sortTags(c.tags).map(function (t) { return tagChip(t); }).join("") + "</div></div></summary>" +
       '<div class="desk-tasks tree">' + (open ? deskTasks(c) : "") + "</div></details>";
   }
   function deskTasks(c) {
-    return c.tasks.map(function (t) { return renderNode(t, 0, c); }).join("");
+    var flt = ADM() && ui.roadmap.tag && c.tags.indexOf(ui.roadmap.tag) < 0 ? ui.roadmap.tag : null;
+    return c.tasks.filter(function (t) { return !flt || hasTag(t, flt); }).map(function (t) { return renderNode(t, 0, c, flt); }).join("");
+  }
+  function hasTag(n, tag) { // the node or something inside it carries the tag
+    return (n.tags || []).indexOf(tag) >= 0 || (n.children || []).some(function (ch) { return hasTag(ch, tag); });
   }
   function matchesQuery(c, q) {
     if (!q) return true;
     q = q.toLowerCase();
-    return (c.title + " " + c.tags.join(" ") + " " + (c.summary || "") + " " + (c.period_label || "")).toLowerCase().indexOf(q) >= 0;
+    return (c.title + " " + c._allTags.join(" ") + " " + (c.summary || "") + " " + (c.period_label || "") + " " + (c._text || "")).toLowerCase().indexOf(q) >= 0;
   }
   /* ---------------- Courses (selected / unselected) ---------------- */
   function viewCourses() {
@@ -614,7 +741,7 @@
       var sel = isSelected(c.code);
       if (ui.courses.list === "selected" && !sel) return false;
       if (ui.courses.list === "unselected" && sel) return false;
-      for (var i = 0; i < ui.courses.tags.length; i++) if (c.tags.indexOf(ui.courses.tags[i]) < 0) return false;
+      for (var i = 0; i < ui.courses.tags.length; i++) if (c._allTags.indexOf(ui.courses.tags[i]) < 0) return false;
       return matchesQuery(c, ui.courses.q);
     });
   }
@@ -641,18 +768,18 @@
   function viewCourse(key) {
     var c = findCourse(key);
     var code = c && c.code;
-    if (!c) return '<p class="empty">Course not found. <a href="#/desk">Back to the desk</a></p>';
+    if (!c) return '<p class="empty">Course not found. <a href="' + P("desk") + '">Back to the desk</a></p>';
     var p = courseProgress(c), sel = isSelected(code);
     if (route.query.step && X().nodes[route.query.step]) {
       for (var pid = X().parentOf[route.query.step]; pid; pid = X().parentOf[pid]) ui.open[pid] = true;
     }
-    var h = '<div class="crumbs"><a href="#/desk">← Desk</a></div>';
+    var h = '<div class="crumbs"><a href="' + P("desk") + '">← Desk</a></div>';
     if (!sel) h += '<div class="removed-banner"><span>This course is not selected, so it is not on your desk or in your stats. Its progress and notes are kept.</span>' +
       '<button class="btn btn-primary btn-small" type="button" data-action="add-course" data-code="' + esc(code) + '">Select this course</button></div>';
     var missing = unselectedDeps(c);
     if (sel && missing.length) h += '<div class="removed-banner"><span>Builds on ' + missing.map(function (d) { return '<a href="' + courseHref(d) + '">' + esc(nameOf(d)) + "</a>"; }).join(", ") +
       ", which " + (missing.length > 1 ? "are" : "is") + " not selected. Fine if you already know it; otherwise select it too.</span></div>";
-    h += '<div class="course-head"><div class="titles"><div class="muted small">' + esc(c.period_label || "") + " · #" + c.order + " in order</div>" +
+    h += '<div class="course-head"><div class="titles"><div class="muted small">' + esc(ADM() ? "Topic " + c.number + " · " + c.priority_label : (c.period_label || "") + " · #" + c.order + " in order") + "</div>" +
       "<h1>" + esc(c.title) + '</h1><div class="chips">' + sortTags(c.tags).map(function (t) { return tagChip(t); }).join("") + "</div></div>" +
       '<div class="btn-row">' +
       (p.complete
@@ -669,23 +796,29 @@
     var deps = (c.depends_on || []).map(function (d) { return depLink(d); }).join(", ") || '<span class="muted">None</span>';
     var needed = (X().neededBy[code] || []).map(function (d) { return depLink(d); }).join(", ") || '<span class="muted">None</span>';
     var kv = '<dl class="kv">' +
-      "<dt>Segment</dt><dd data-tip=\"A stage of the study order, not a time limit\">" + esc(c.period_label || "—") + "</dd>" +
+      (c.companies ? "<dt>Priority</dt><dd>" + esc(c.priority_label || "—") + "</dd>" +
+        "<dt>Past questions</dt><dd>" + plural(c.question_count || 0, "question") + "</dd>" +
+        "<dt>Asked by</dt><dd>" + (c.companies.length ? esc(c.companies.join(", ")) : '<span class="muted">No company yet</span>') + "</dd>"
+      : ADM() ? "<dt>Priority</dt><dd>" + esc(c.priority_label || "—") + "</dd>" +
+        "<dt>Past questions</dt><dd>" + plural(c.question_count || 0, "question") + "</dd>" +
+        "<dt>BUET courses</dt><dd>" + (c.buet_courses && c.buet_courses.length ? esc(c.buet_courses.join(", ")) : '<span class="muted">None</span>') + "</dd>"
+      : "<dt>Segment</dt><dd data-tip=\"A stage of the study order, not a time limit\">" + esc(c.period_label || "—") + "</dd>") +
       (TM() ? "<dt>Size</dt><dd>" + plural(p.total, "step") + "</dd>" + ""
         : '<dt>Time</dt><dd><span data-tip="Rough guess: about 8 hours per outline topic plus 15 for the final check (and 15 for labs).">~' + fmtHours(c.estimated_hours || 0) + " estimated</span> · " + plural(p.total, "step") + "</dd>") +
       (c.credits ? "<dt>Credits</dt><dd>" + esc(c.credits) + "</dd>" : "") +
       (c.track ? "<dt>Track</dt><dd>" + esc(c.track) + "</dd>" : "") +
-      "<dt>Level</dt><dd>" + esc(c.cse_level || "—") + (c.optional ? " · optional" : " · core") + "</dd>" +
+      (ADM() ? (c.kind_label ? "<dt>Syllabus</dt><dd>" + esc(c.kind_label) + "</dd>" : "")
+        : "<dt>Level</dt><dd>" + esc(c.cse_level || "—") + (c.optional ? " · optional" : " · core") + "</dd>") +
       (S.focusCourses[code] ? '<dt>Focused</dt><dd data-tip="Time logged with the focus timer">' + fmtMin(S.focusCourses[code]) + "</dd>" : "") +
-      "<dt>Depends on</dt><dd>" + deps + "</dd>" +
-      "<dt>Needed by</dt><dd>" + needed + "</dd>" +
+      (ADM() ? "" : "<dt>Depends on</dt><dd>" + deps + "</dd>" + "<dt>Needed by</dt><dd>" + needed + "</dd>") +
       (c.prerequisite_text && c.prerequisite_text !== "None" ? "<dt>Prerequisite</dt><dd>" + esc(c.prerequisite_text) + "</dd>" : "") +
       (c.url ? '<dt>Source</dt><dd><a href="' + esc(c.url) + '" target="_blank" rel="noopener">Official course page ↗</a></dd>' : "") +
       "</dl>";
     var details = '<div class="card"><h2>Details</h2>' + (c.summary ? "<p>" + esc(c.summary) + "</p>" : "") + kv + "</div>";
     var note = '<div class="card"><h2>Course note</h2><textarea class="input" id="courseNote" data-code="' + esc(code) + '" placeholder="Your notes for this course: resources, questions, plans…" rows="6">' +
-      esc(S.courseNotes[code] || "") + '</textarea><div class="note-saved" id="courseNoteSaved">' + (S.courseNotes[code] ? "Saved in this browser." : "") + "</div></div>";
+      escKeep(S.courseNotes[code] || "") + '</textarea><div class="note-saved" id="courseNoteSaved">' + (S.courseNotes[code] ? "Saved in this browser." : "") + "</div></div>";
     if (c.about) h += '<div class="card section about"><h2>About this course</h2><h3>What it is</h3><p>' + esc(c.about.what) +
-      '</p><h3>Why study it</h3><p>' + esc(c.about.why) + "</p></div>";
+      "</p><h3>" + (ADM() ? (D.why_heading || "Why it matters") : "Why study it") + "</h3><p>" + esc(c.about.why) + "</p></div>";
     h += '<div class="grid-2 section">' + details + note + "</div>";
 
     h += '<div class="card section"><h2>How this course was made</h2>' + howMade(c) + "</div>";
@@ -707,6 +840,14 @@
   }
   function howMade(c) {
     var v = settings.version, h = "";
+    if (ADM()) {
+      if (c.built_from) h += "<p>" + esc(c.built_from) + "</p>";
+      if (c.order_note) h += "<p>" + esc(c.order_note) + "</p>";
+      if (c.guideline_name) h += "<p>Name in the BUET admission guidelines: <b>" + esc(c.guideline_name) + "</b>.</p>";
+      h += '<ul class="log">' + (D.how_to_read || []).concat([D.basis || ""]).filter(Boolean).map(function (t) { return "<li>" + esc(t) + "</li>"; }).join("") + "</ul>";
+      h += '<p class="muted small" style="margin-top:10px"><a href="' + P("tags") + '">Learn about tags</a>.</p>';
+      return h;
+    }
     if (c.track) h += "<p>Selected by default as part of your <b>" + esc(c.track) + "</b> track.</p>";
     if (c.sources) {
       var srcs = c.sources || [];
@@ -738,10 +879,45 @@
         (c.optional && v === "buet" ? "<li>“optional” is a guess: BUET does not mark electives; most Level 4 courses are treated as optional.</li>" : "") +
         "</ul>";
     }
-    h += '<p class="muted small" style="margin-top:10px">Textbook suggestions are standard texts, not the official reading lists. <a href="#/tags">Learn about tags</a>.</p>';
+    h += '<p class="muted small" style="margin-top:10px">Textbook suggestions are standard texts, not the official reading lists. <a href="' + P("tags") + '">Learn about tags</a>.</p>';
     return h;
   }
-  function renderNode(n, depth, c) {
+  function pastQuestions(n) {
+    var qs = n.past || [];
+    if (!qs.length) return "";
+    return '<div class="pq-head">' + (settings.version === "job" ? "Asked by companies" : "Asked in past exams") + '</div><ul class="pq">' + qs.map(function (q) {
+      return '<li><span class="pq-src"' + (q.tip ? ' data-tip="' + esc(q.tip) + '"' : "") + ">" + esc(q.exam) + "</span><span>" + esc(q.q) +
+        (q.ans ? ' <span class="pq-ans">Answer: ' + esc(q.ans) + "</span>" : "") +
+        (q.opts && q.opts.length ? '<ol class="pq-opts">' + q.opts.map(function (o) { return "<li>" + esc(o) + "</li>"; }).join("") + "</ol>" : "") + "</span>" + (q.type ? '<span class="pq-style">' + esc(q.type) + "</span>" : "") + "</li>";
+    }).join("") + "</ul>";
+  }
+  function nodeChips(n) {
+    var tags = (n.tags || []).filter(function (t) {
+      if (/^adm-topic-\d+$/.test(t)) return false;
+      // on a step the priority and the past-exam note are already written out; keep the question types
+      var hot = t === "adm-repeated" || t === "job-asked-often";
+      if (ADM() && !(n.children && n.children.length)) return hot || ["Question type", "Question style", "Role"].indexOf(tagInfo(t).group) >= 0;
+      return !ADM() || hot;
+    });
+    return tags.length ? '<div class="chips node-chips">' + sortTags(tags).map(function (t) { return tagChip(t); }).join("") + "</div>" : "";
+  }
+  var PRIO_CLASS = { "Must study": "p1", "Should study": "p2", "If time allows": "p3", "Must learn": "p1", "Should learn": "p2", "Good to know": "p3" };
+  function admStepBody(n, kids) { // the readable layout of an admission task or step
+    var h = n.plabel || n.hint ? '<div class="node-line">' + (n.plabel ? '<span class="prio ' + (PRIO_CLASS[n.plabel] || "") + '">' + esc(n.plabel) + "</span>" : "") +
+      (n.hint ? '<span class="node-hint">' + esc(n.hint) + "</span>" : "") + "</div>" : "";
+    if (n.detail) h += '<div class="node-detail">' + esc(n.detail) + "</div>";
+    function list(label, items, cls) {
+      return items && items.length ? '<div class="sp-col ' + cls + '"><div class="sp-label">' + label + "</div><ul>" + items.map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ul></div>" : "";
+    }
+    if (!kids && ((n.study && n.study.length) || (n.practise && n.practise.length))) h += '<div class="sp">' + list("Study", n.study, "st") + list("Practise", n.practise, "pr") + "</div>";
+    if (!kids && n.leetcode && n.leetcode.length) h += '<div class="lc"><span class="lc-label">Practise on LeetCode:</span>' + n.leetcode.map(function (l) {
+      return '<a href="' + esc(l.url) + '" target="_blank" rel="noopener noreferrer" data-tip="Open this problem on LeetCode (new tab)">' + esc(l.title) + "</a>";
+    }).join("") + "</div>";
+    if (!kids && n.from && n.from.length) h += '<div class="node-from">BUET course content: ' + n.from.map(function (f) { return esc(f.course) + (f.outline ? " (" + esc(f.outline) + ")" : ""); }).join("; ") + "</div>";
+    return h;
+  }
+  function renderNode(n, depth, c, flt) {
+    if (flt && (n.tags || []).indexOf(flt) >= 0) flt = null; // the node matches: show all of it
     var leaves = X().leavesOf[n.id], d = doneCount(leaves), all = d === leaves.length, kids = n.children && n.children.length;
     var state = all ? "on" : d ? "part" : "";
     var note = S.taskNotes[n.id];
@@ -750,21 +926,22 @@
       (kids ? '<span class="caret" aria-hidden="true"></span>' : '<span class="caret blank" aria-hidden="true"></span>') +
       '<button type="button" class="check ' + state + '" data-action="toggle-node" data-id="' + esc(n.id) + '" aria-pressed="' + (all ? "true" : d ? "mixed" : "false") +
       '" aria-label="' + esc(checkTip + ": " + n.title) + '" data-tip="' + esc(checkTip) + '"></button>' +
-      '<div class="node-body"><div class="node-title' + (all ? " is-done" : "") + '">' + esc(n.title) + "</div>" +
-      (n.detail ? '<div class="node-detail">' + esc(n.detail) + "</div>" : "") +
-      '<div class="node-meta">' + (n.kind && n.kind !== "task" && n.kind !== "subtask" ? '<span class="badge" data-tip="' + esc(KIND_TEXT[n.kind] || n.kind) + '">' + esc(n.kind) + "</span>" : "") +
+      '<div class="node-body"><div class="node-title' + (all ? " is-done" : "") + '">' + (n.number ? '<span class="node-num">' + esc(n.number) + "</span>" : "") + esc(n.title) + "</div>" +
+      (ADM() ? admStepBody(n, kids) + pastQuestions(n) + nodeChips(n)
+        : (n.detail ? '<div class="node-detail">' + esc(n.detail) + "</div>" : "") + nodeChips(n)) +
+      '<div class="node-meta">' + (n.kind && n.kind !== "task" && n.kind !== "subtask" && n.kind !== "step" ? '<span class="badge" data-tip="' + esc(KIND_TEXT[n.kind] || n.kind) + '">' + esc(n.kind) + "</span>" : "") +
       (kids ? "<span>" + d + "/" + leaves.length + "</span>" : "") +
       (TM() ? "" : '<span data-tip="Estimated time for this part">~' + fmtHours(leaves.length * c._leafHours) + "</span>") +
       (!kids && S.done[n.id] ? '<span class="nowrap">done ' + esc(fmtWhen(S.done[n.id])) + "</span>" : "") + "</div>" +
-      (note && !ui.noteOpen[n.id] ? '<div class="node-note-text">' + esc(note) + "</div>" : "") +
+      (note && !ui.noteOpen[n.id] ? '<div class="node-note-text">' + escKeep(note) + "</div>" : "") +
       "</div>" +
       '<button type="button" class="note-btn' + (note ? " has" : "") + '" data-action="note" data-id="' + esc(n.id) + '" aria-label="Note for ' + esc(n.title) + '" data-tip="' + (note ? "Edit note" : "Add a note") + '">' + ICONS.note + "</button>";
     var editor = ui.noteOpen[n.id]
-      ? '<div class="node-note-edit"><textarea class="input task-note" data-id="' + esc(n.id) + '" placeholder="Note for this task…">' + esc(note || "") + '</textarea><div class="btn-row" style="margin-top:6px"><button type="button" class="btn btn-small" data-action="note" data-id="' + esc(n.id) + '">Done</button></div></div>'
+      ? '<div class="node-note-edit"><textarea class="input task-note" data-id="' + esc(n.id) + '" placeholder="Note for this task…">' + escKeep(note || "") + '</textarea><div class="btn-row" style="margin-top:6px"><button type="button" class="btn btn-small" data-action="note" data-id="' + esc(n.id) + '">Done</button></div></div>'
       : "";
     if (kids) {
-      return '<details class="node" data-node="' + esc(n.id) + '"' + (ui.open[n.id] ? " open" : "") + '><summary class="node-row">' + row + "</summary>" + editor +
-        '<div class="node-children">' + n.children.map(function (ch) { return renderNode(ch, depth + 1, c); }).join("") + "</div></details>";
+      return '<details class="node" data-node="' + esc(n.id) + '"' + (ui.open[n.id] || flt ? " open" : "") + '><summary class="node-row">' + row + "</summary>" + editor +
+        '<div class="node-children">' + n.children.filter(function (ch) { return !flt || hasTag(ch, flt); }).map(function (ch) { return renderNode(ch, depth + 1, c, flt); }).join("") + "</div></details>";
     }
     return '<div class="node"><div class="node-row">' + row + "</div>" + editor + "</div>";
   }
@@ -773,14 +950,16 @@
   /* ---------------- Tags ---------------- */
   function viewTags() {
     var tags = sortTags(Object.keys(X().tagCount));
-    var h = '<div class="page-head"><h1>About tags</h1><p>What each tag in ' + (TM() ? "" : "the ") + esc(VERSIONS[settings.version].name) + " means and why it is there. Click a tag to see its courses.</p></div>";
+    var h = '<div class="page-head"><h1>About tags</h1><p>What each tag in ' + (ADM() ? "" : "the ") + esc(VERSIONS[settings.version].name) + " means and why it is there. " +
+      (ADM() ? "Tags sit on topics, tasks and steps. Click a tag to see only the matching steps on your desk." : "Click a tag to see its courses.") + "</p></div>";
     TAG_GROUPS.forEach(function (g) {
       var list = tags.filter(function (t) { return tagInfo(t).group === g; });
       if (!list.length) return;
       h += '<div class="tag-group"><h2>' + esc(g) + '</h2><div class="list">' + list.map(function (t) {
         var info = tagInfo(t);
-        var selN = D.courses.filter(function (c) { return isSelected(c.code) && c.tags.indexOf(t) >= 0; }).length;
-        return '<div class="tag-card"><div>' + tagChip(t) + '<div class="count">' + plural(X().tagCount[t], "course") + " · " + selN + " selected</div></div>" +
+        var selN = D.courses.filter(function (c) { return isSelected(c.code) && c._allTags.indexOf(t) >= 0; }).length;
+        var nN = X().nodeTagCount[t] || 0;
+        return '<div class="tag-card"><div>' + tagChip(t) + '<div class="count">' + plural(X().tagCount[t], "course") + " · " + selN + " selected" + (ADM() && nN ? " · " + plural(nN, "task") : "") + "</div></div>" +
           "<div><div>" + esc(info.text) + "</div>" + (info.why ? '<div class="why">Why: ' + esc(info.why) + "</div>" : "") + "</div></div>";
       }).join("") + "</div></div>";
     });
@@ -788,12 +967,20 @@
   }
 
   /* ---------------- Settings ---------------- */
+  function defaultNote() { return (D.default_note || "the {n} default topics").replace("{n}", D.default_selected.length); }
   function viewSettings() {
-    var h = '<div class="page-head"><h1>Settings</h1><p>Your progress, notes and course selection are saved in this browser.</p></div>';
+    var h = '<div class="page-head"><h1>Settings</h1><p>Your progress, notes and course selection are saved in this browser. Theme and study settings are shared; the data below is for ' + esc(VERSIONS[settings.version].name) + " only.</p></div>";
     h += '<div class="card"><h2>Theme</h2><div class="seg" role="group" aria-label="Theme">' + [["system", "System"], ["light", "Light"], ["dark", "Dark"]].map(function (o) {
       return '<button type="button" data-action="set-theme" data-val="' + o[0] + '" class="' + (settings.theme === o[0] ? "on" : "") + '">' + o[1] + "</button>";
     }).join("") + "</div></div>";
 
+    h += '<div class="card"><h2>Tabs</h2><p class="muted small">Choose which tabs show at the top. Hiding a tab keeps its progress.</p>' +
+      SECTION_ORDER.map(function (k) {
+        var on = !!settings.tabs[k], last = on && visibleSections().length === 1;
+        return '<div class="setting-row"><div class="txt"><b>' + esc(VERSIONS[k].name) + '</b><div class="muted small">' + escKeep(VERSIONS[k].blurb) + "</div></div>" +
+          '<div class="seg" role="group" aria-label="' + esc(VERSIONS[k].name) + '"><button type="button" data-action="set-tab" data-section="' + k + '" data-val="1" class="' + (on ? "on" : "") + '">Show</button>' +
+          '<button type="button" data-action="set-tab" data-section="' + k + '" data-val="0" class="' + (on ? "" : "on") + '"' + (last ? ' disabled data-tip="At least one tab must stay shown"' : "") + ">Hide</button></div></div>";
+      }).join("") + "</div>";
     h += '<div class="card"><h2>Study</h2>' +
       '<div class="setting-row"><div class="txt"><b>Daily goal</b><div class="muted small">How many steps you want to tick each day. Shown on the dashboard and celebrated when you reach it.</div></div>' +
       '<div class="seg" role="group" aria-label="Daily goal">' + [3, 5, 10, 15, 20, 30].map(function (n) {
@@ -802,15 +989,15 @@
       '<div class="setting-row"><div class="txt"><b>Sounds</b><div class="muted small">A soft chime when a timer ends, a course is finished or the daily goal is reached.</div></div>' +
       '<div class="seg" role="group" aria-label="Sounds"><button type="button" data-action="set-sound" data-val="1" class="' + (settings.sound ? "on" : "") + '">On</button>' +
       '<button type="button" data-action="set-sound" data-val="0" class="' + (settings.sound ? "" : "on") + '">Off</button></div></div></div>';
-    h += '<div class="card"><h2>Your data</h2>' +
+    h += '<div class="card"><h2>Your data: ' + esc(VERSIONS[settings.version].name) + "</h2>" +
       (storageOk ? "" : '<p style="color:var(--warn)">This browser is blocking storage, so progress will be lost when you close the page.</p>') +
       '<div class="setting-row"><div class="txt"><b>Export</b><div class="muted small">Download progress, notes and selection as a JSON file (a backup, or to move to another browser).</div></div><button type="button" class="btn" data-action="export">Export</button></div>' +
       '<div class="setting-row"><div class="txt"><b>Import</b><div class="muted small">Load a file you exported earlier. It replaces your current data.</div></div><label class="btn">Import<input type="file" id="importFile" accept="application/json,.json" hidden></label></div>' +
-      '<div class="setting-row"><div class="txt"><b>Default selection</b><div class="muted small">Select only your ' + (D.default_selected || []).length + ' default lecture courses again (core CSE, AI and ML, data science, cyber security); labs are unselected. Progress is kept.</div></div><button type="button" class="btn" data-action="reset-selection">Restore…</button></div>' +
+      '<div class="setting-row"><div class="txt"><b>Default selection</b><div class="muted small">' + (ADM() ? "Select " + defaultNote() + " again; the rest are unselected. Progress is kept." : "Select only your " + (D.default_selected || []).length + " default lecture courses again (core CSE, AI and ML, data science, cyber security); labs are unselected. Progress is kept.") + '</div></div><button type="button" class="btn" data-action="reset-selection">Restore…</button></div>' +
       '<div class="setting-row"><div class="txt"><b>Reset</b><div class="muted small">Start over: clear all progress, notes, focus time and badges, and go back to the default selection.</div></div><button type="button" class="btn btn-danger" data-action="reset">Reset…</button></div>' +
       "</div>";
 
-    h += '<div class="card"><h2>How to use this roadmap</h2><ul class="log">' + (D.how_to_use || []).map(function (t) { return "<li>" + esc(t) + "</li>"; }).join("") + "</ul>" +
+    h += '<div class="card"><h2>How to use this section</h2><ul class="log">' + (D.how_to_use || []).map(function (t) { return "<li>" + esc(t) + "</li>"; }).join("") + "</ul>" +
       '<h3 style="margin-top:12px">How it was built</h3><ul class="log">' + (D.notes || []).map(function (t) { return '<li class="muted">' + esc(t) + "</li>"; }).join("") + "</ul></div>";
     return h;
   }
@@ -824,7 +1011,8 @@
     return new Promise(function (resolve) {
       lastFocus = document.activeElement;
       document.getElementById("modalTitle").textContent = title;
-      document.getElementById("modalBody").innerHTML = bodyHtml;
+      document.getElementById("modalTitle").textContent = wordify(title);
+      document.getElementById("modalBody").innerHTML = wordify(bodyHtml);
       modalOk.textContent = okLabel || "Confirm";
       modalOk.className = "btn " + (danger ? "btn-danger" : "btn-primary");
       modal.hidden = false;
@@ -854,7 +1042,7 @@
 
   var toastEl = document.getElementById("toast"), toastTimer = null;
   function toast(msg, undoFn) {
-    toastEl.innerHTML = "<span>" + esc(msg) + "</span>" + (undoFn ? '<button type="button">Undo</button>' : "");
+    toastEl.innerHTML = "<span>" + wordify(esc(msg)) + "</span>" + (undoFn ? '<button type="button">Undo</button>' : "");
     toastEl.hidden = false;
     if (undoFn) toastEl.querySelector("button").onclick = function () { toastEl.hidden = true; undoFn(); };
     clearTimeout(toastTimer);
@@ -949,7 +1137,7 @@
     var blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
     var a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = "cse-desk-" + dayKey(Date.now()) + ".json";
+    a.download = "cse-desk-" + ({ adm: "admission-", job: "jobs-" }[settings.version] || "") + dayKey(Date.now()) + ".json";
     document.body.appendChild(a); a.click();
     setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
   }
@@ -1012,14 +1200,27 @@
         render(); break;
       case "rm-hide": ui.roadmap.hideDone = val === "1"; render(); break;
       case "rm-track": ui.roadmap.track = val; render(); break;
+      case "desk-untag": ui.roadmap.tag = ""; if (route.query.tag) { location.hash = P("desk"); return; } render(); break;
       case "desk-expand":
         selectedCourses().forEach(function (c) { if (val === "1") ui.open["c:" + c.code] = true; else delete ui.open["c:" + c.code]; });
         render(); break;
       case "reset-selection":
-        confirmBox("Restore the default selection?", "<p>Your " + D.default_selected.length + " default courses (core CSE, AI and ML, data science, cyber security) are selected and every other course, including all labs, is unselected. Progress and notes are kept.</p>", "Restore")
+        confirmBox("Restore the default selection?", ADM() ? "<p>" + defaultNote().replace(/^./, function (m) { return m.toUpperCase(); }) + " are selected and every other topic is unselected. Progress and notes are kept.</p>"
+          : "<p>Your " + D.default_selected.length + " default courses (core CSE, AI and ML, data science, cyber security) are selected and every other course, including all labs, is unselected. Progress and notes are kept.</p>", "Restore")
           .then(function (ok) { if (!ok) return; removedSet = defaultRemoved(); saveState(); render(); toast("Default selection restored"); });
         break;
       case "set-goal": settings.dailyGoal = +val; saveSettings(); render(); break;
+      case "set-tab": {
+        var sec = el.getAttribute("data-section");
+        settings.tabs[sec] = val === "1";
+        if (!visibleSections().length || !SECTION_ORDER.some(function (k) { return settings.tabs[k]; })) settings.tabs[sec] = true;
+        saveSettings();
+        if (!settings.tabs[settings.version]) { // hid the tab you are on: move to the first shown tab's settings
+          var go = visibleSections()[0]; location.hash = go === "main" ? "#/settings" : "#/" + go + "/settings"; return;
+        }
+        render(); toast(VERSIONS[sec].name + (settings.tabs[sec] ? " tab shown" : " tab hidden"));
+        break;
+      }
       case "set-sound": settings.sound = val === "1"; saveSettings(); render(); if (settings.sound) chime(false); break;
       case "timer-open": openTimer(code); break;
       case "timer-close": closeTimer(); break;
@@ -1047,7 +1248,7 @@
       if (d.open) {
         ui.open["c:" + code] = true;
         var body = d.querySelector(".desk-tasks");
-        if (body && !body.childElementCount) body.innerHTML = deskTasks(X().byCode[code]);
+        if (body && !body.childElementCount) body.innerHTML = wordify(deskTasks(X().byCode[code]));
       } else delete ui.open["c:" + code];
       return;
     }
@@ -1059,8 +1260,8 @@
   var noteTimers = {};
   document.addEventListener("input", function (e) {
     var t = e.target;
-    if (t.id === "roadmapSearch") { ui.roadmap.q = t.value; document.getElementById("roadmapList").innerHTML = deskList(); return; }
-    if (t.id === "courseSearch") { ui.courses.q = t.value; document.getElementById("courseList").innerHTML = courseList(); return; }
+    if (t.id === "roadmapSearch") { ui.roadmap.q = t.value; document.getElementById("roadmapList").innerHTML = wordify(deskList()); return; }
+    if (t.id === "courseSearch") { ui.courses.q = t.value; document.getElementById("courseList").innerHTML = wordify(courseList()); return; }
     if (t.id === "courseNote" || t.classList.contains("task-note")) {
       var isCourse = t.id === "courseNote", key = isCourse ? t.getAttribute("data-code") : t.getAttribute("data-id");
       var bucket = isCourse ? "courseNotes" : "taskNotes";
@@ -1082,7 +1283,8 @@
   });
   document.addEventListener("change", function (e) {
     var t = e.target;
-    if (t.id === "trackSelect") { ui.roadmap.track = t.value; document.getElementById("roadmapList").innerHTML = deskList(); return; }
+    if (t.id === "trackSelect") { ui.roadmap.track = t.value; document.getElementById("roadmapList").innerHTML = wordify(deskList()); return; }
+    if (t.id === "deskTag") { ui.roadmap.tag = t.value; render(); return; }
     if (t.id === "tagSelect" && t.value) {
       if (ui.courses.tags.indexOf(t.value) < 0) ui.courses.tags.push(t.value);
       render();
@@ -1094,6 +1296,7 @@
         var data;
         try { data = JSON.parse(reader.result); } catch (err) { toast("That file is not valid JSON"); return; }
         if (!data || data.app !== "cse-desk" || !data.state) { toast("That is not a CSE Study Desk export"); return; }
+        if ((data.version || "main") !== settings.version) { toast("That backup is from " + ((VERSIONS[data.version] || {}).name || "the other section") + ". Import it there."); return; }
         var other = false;
         confirmBox("Import this backup?",
           "<p>This replaces your current progress, notes and course selection.</p>" + (other ? '<p style="color:var(--warn)">The file was exported from ' + esc((VERSIONS[data.version] || {}).name || data.version) + ". Steps that do not exist in this version are ignored.</p>" : ""),
@@ -1139,7 +1342,6 @@
     var v = settings.version;
     var fresh = !readKey(STATE_PREFIX + v);
     S = loadState(v); removedSet = new Set(S.removed);
-    document.getElementById("brandText").textContent = VERSIONS[v].name;
     D = null; render();
     return loadData(v).then(function (data) {
       if (settings.version !== v) return;
@@ -1147,18 +1349,16 @@
       D = data;
       document.getElementById("footerText").textContent = (D.program || "") + " · data built " + (D.built_on || "") +
         (TM() ? ". Progress counts finished steps." : ". Hours are rough estimates.") + " Progress is saved in this browser only.";
-      if (route.view === "courses") {
-        if (route.query.list) ui.courses.list = route.query.list;
-        if (route.query.tag) ui.courses.tags = [route.query.tag];
-      }
+      applyRouteQuery();
       if (S.badges === null) { // first run with badges: count what is already earned, without a burst of toasts
         S.badges = badgeList().filter(function (b) { return b.got; }).map(function (b) { return b.id; });
         saveState();
       }
       if (typeof S.treeStage !== "number") checkTree();
       // fresh start, or saved with the old defaults (labs or Functional Programming selected): apply the current defaults, keep progress
-      if (fresh || S.defaults < 3) { removedSet = defaultRemoved(); S.defaults = 3; saveState(); }
-      if (route.view === "course" && !findCourse(route.code)) { location.hash = "#/desk"; return; }
+      var dv = DEFAULTS_VER[v] || 3;
+      if (fresh || S.defaults < dv) { removedSet = defaultRemoved(); S.defaults = dv; saveState(); }
+      if (route.view === "course" && !findCourse(route.code)) { location.hash = P("desk"); return; }
       render();
       renderTimer();
     }).catch(function (err) {
@@ -1265,16 +1465,18 @@
     var focusH = sumObj(selFocusDays()) / 60;
     var goalDays = Object.keys(byDay).filter(function (k) { return byDay[k] >= settings.dailyGoal; }).length;
     var notes = Object.keys(S.courseNotes).length + Object.keys(S.taskNotes).length;
-    var basics = selectedCourses().filter(function (c) { return c.cse_level === "CSE-BASIC"; });
+    var lvl0 = levelOrder()[0];
+    var basics = selectedCourses().filter(function (c) { return c.cse_level === lvl0; });
+    var big = ADM() ? [25, 100, Math.max(101, s.steps)] : [100, 500, 2000];
     var basicsDone = basics.filter(function (c) { return courseProgress(c).complete; }).length;
     function b(id, icon, name, desc, cur, target) {
       return { id: id, icon: icon, name: name, desc: desc, got: target > 0 && cur >= target, cur: Math.min(cur, target), target: target };
     }
     return [
       b("first-step", "🌱", "First step", "Tick your first step", s.stepsDone, 1),
-      b("steps-100", "💯", "Centurion", "Tick 100 steps", s.stepsDone, 100),
-      b("steps-500", "🚀", "Liftoff", "Tick 500 steps", s.stepsDone, 500),
-      b("steps-2000", "🏔️", "Mountain climber", "Tick 2,000 steps", s.stepsDone, 2000),
+      b("steps-100", "💯", "Centurion", "Tick " + fmtInt(big[0]) + " steps", s.stepsDone, big[0]),
+      b("steps-500", "🚀", "Liftoff", "Tick " + fmtInt(big[1]) + " steps", s.stepsDone, big[1]),
+      b("steps-2000", "🏔️", "Mountain climber", "Tick " + fmtInt(big[2]) + " steps", s.stepsDone, big[2]),
       b("goal-1", "🎯", "Goal getter", "Reach your daily goal", goalDays, 1),
       b("goal-10", "🏹", "Sharpshooter", "Reach your daily goal on 10 days", goalDays, 10),
       b("streak-3", "✨", "Warming up", "Study 3 days in a row", st.longest, 3),
@@ -1282,8 +1484,8 @@
       b("streak-30", "🌋", "Unstoppable", "Study 30 days in a row", st.longest, 30),
       b("course-1", "🎓", "First course", "Finish a whole course", s.complete, 1),
       b("course-5", "📚", "Bookworm", "Finish 5 courses", s.complete, 5),
-      b("course-20", "🧠", "Big brain", "Finish 20 courses", s.complete, 20),
-      b("basics", "🧱", "Solid foundation", "Finish every selected CSE-BASIC course", basicsDone, basics.length),
+      b("course-20", "🧠", "Big brain", "Finish " + (ADM() ? 8 : 20) + " courses", s.complete, ADM() ? 8 : 20),
+      b("basics", "🧱", "Solid foundation", (ADM() ? "Finish every \"" + ((D.level_labels || D.tag_help || {})[lvl0] || lvl0) + "\" topic" : "Finish every selected " + lvl0 + " course"), basicsDone, basics.length),
       b("focus-1", "⏱️", "Focused", "Log 1 hour with the focus timer", Math.floor(focusH * 10) / 10, 1),
       b("focus-25", "🧘", "Deep work", "Log 25 hours with the focus timer", Math.floor(focusH * 10) / 10, 25),
       b("notes-10", "📝", "Note taker", "Write 10 notes", notes, 10),
@@ -1448,7 +1650,7 @@
         selectedCourses().map(function (c) { return '<option value="' + esc(c.code) + '"' + (c.code === cur ? " selected" : "") + ">" + esc(c.title) + "</option>"; }).join("") + "</select>";
     } else courseField = '<div class="small muted">Stand up, stretch, drink some water.</div>';
     var todayMin = S && D ? selFocusDays()[todayKey()] || 0 : 0;
-    panel.innerHTML = '<div class="timer-head"><b>Focus timer</b><button type="button" class="icon-btn" data-action="timer-close" aria-label="Close timer">×</button></div>' +
+    panel.innerHTML = wordify('<div class="timer-head"><b>Focus timer</b><button type="button" class="icon-btn" data-action="timer-close" aria-label="Close timer">×</button></div>' +
       '<div class="seg timer-modes" role="group" aria-label="Timer length">' + Object.keys(MODES).map(function (k) {
         return '<button type="button" data-action="timer-mode" data-val="' + k + '" class="' + (T.mode === k ? "on" : "") + '"' + (T.running ? " disabled" : "") + ">" + MODES[k].label + "</button>";
       }).join("") + "</div>" +
@@ -1461,7 +1663,7 @@
       (m.focus && rem < m.len ? '<button type="button" class="btn" data-action="timer-stop" data-tip="End now and log the minutes so far">Stop &amp; log</button>' : "") +
       (rem < m.len ? '<button type="button" class="btn" data-action="timer-reset" data-tip="Start over without logging">Reset</button>' : "") +
       "</div>" +
-      '<div class="muted small">Today: ' + fmtMin(todayMin) + " focused. Minutes are logged to the course when a focus session ends.</div>";
+      '<div class="muted small">Today: ' + fmtMin(todayMin) + " focused. Minutes are logged to the course when a focus session ends.</div>");
   }
   function timerTick() {
     if (!T.running) return;
